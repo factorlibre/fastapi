@@ -248,6 +248,64 @@ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
     return get_typed_annotation(annotation, globalns)
 
 
+def get_resolved_dependant(
+    *,
+    dependant: Dependant,
+    dependency_overrides: Optional[dict[Callable[..., Any], Callable[..., Any]]] = None,
+) -> Dependant:
+    """
+    Creates a copy of the dependant with dependency_overrides applied.
+    This is used when generating OpenAPI schemas to reflect the overridden dependencies.
+    """
+    new_call = call = dependant.call
+    if call:
+        new_call = (dependency_overrides or {}).get(call)
+    if new_call:
+        # When there's an override, create a new dependant from the new call
+        resolved_dependant = get_dependant(
+            path=dependant.path or "",
+            call=new_call,
+            name=dependant.name,
+            own_oauth_scopes=dependant.own_oauth_scopes,
+            parent_oauth_scopes=dependant.parent_oauth_scopes,
+            use_cache=False,
+            scope=dependant.scope,
+        )
+        # Now resolve the NEW dependant's dependencies (not the original ones)
+        resolved_sub_dependencies = []
+        for sub_dependant in resolved_dependant.dependencies:
+            resolved_sub_dependencies.append(
+                get_resolved_dependant(
+                    dependant=sub_dependant, dependency_overrides=dependency_overrides
+                )
+            )
+        resolved_dependant.dependencies = resolved_sub_dependencies
+    else:
+        # No override, copy the original dependant
+        resolved_dependant = Dependant(
+            call=dependant.call,
+            name=dependant.name,
+            path=dependant.path,
+            own_oauth_scopes=dependant.own_oauth_scopes,
+            parent_oauth_scopes=dependant.parent_oauth_scopes,
+            use_cache=False,
+            scope=dependant.scope,
+            path_params=dependant.path_params.copy(),
+            query_params=dependant.query_params.copy(),
+            header_params=dependant.header_params.copy(),
+            cookie_params=dependant.cookie_params.copy(),
+            body_params=dependant.body_params.copy(),
+        )
+        # Resolve the original dependant's dependencies
+        for sub_dependant in dependant.dependencies:
+            resolved_dependant.dependencies.append(
+                get_resolved_dependant(
+                    dependant=sub_dependant, dependency_overrides=dependency_overrides
+                )
+            )
+    return resolved_dependant
+
+
 def get_dependant(
     *,
     path: str,
